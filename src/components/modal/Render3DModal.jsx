@@ -44,7 +44,7 @@ export default function Render3DModal({ isOpen, onClose }) {
           <div className="min-w-0 pr-2">
             <div className="flex items-center gap-2">
               <DialogTitle className="text-xs sm:text-sm font-bold text-[#171717] truncate">
-                Match Ball Studio — Fullscreen
+                Ball Studio — Fullscreen
               </DialogTitle>
               <span className="hidden xs:inline-flex rounded-lg bg-[#F5F5F2] border border-black/8 px-2 py-0.5 font-mono text-[10px] text-[#171717]">
                 32 meshes
