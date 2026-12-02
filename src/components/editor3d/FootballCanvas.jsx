@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useImperativeHandle, forwardRef, useCallba
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import gsap from 'gsap'
 import { Loader2, AlertTriangle } from 'lucide-react'
 import { useCustomization } from '../../context/CustomizationContext'
 
@@ -34,19 +35,29 @@ function normalizePanelUVs(geometry) {
   uv.needsUpdate = true
 }
 
+const MATERIAL_FINISH_PROPS = {
+  matte: { roughness: 0.72, metalness: 0.02 },
+  glossy: { roughness: 0.14, metalness: 0.12 },
+  leather: { roughness: 0.36, metalness: 0.05 }
+}
+
 const FootballCanvas = forwardRef(function FootballCanvas(
   {
     isAutoRotating = true,
     isWireframe = false,
-    modelUrl = '/models/circle-soccer-concave.glb'
+    modelUrl = '/models/circle-soccer-concave.glb',
+    showHint = true
   },
   ref
 ) {
   const {
+    PANELS_DATA,
     selectedPanels,
+    togglePanel,
     uploadedImage,
     imageFit,
-    colorSettings
+    colorSettings,
+    materialFinish
   } = useCustomization()
 
   const containerRef = useRef(null)
@@ -58,7 +69,18 @@ const FootballCanvas = forwardRef(function FootballCanvas(
   const seamsMeshRef = useRef(null)
   const activeTextureRef = useRef(null)
 
-  // Default fully zoomed out position: z = 7.5
+  const togglePanelRef = useRef(togglePanel)
+  togglePanelRef.current = togglePanel
+  const panelsDataRef = useRef(PANELS_DATA)
+  panelsDataRef.current = PANELS_DATA
+
+  // Compute aspect-aware camera distance so full football fits on portrait mobile screens
+  const getFitDistance = useCallback((aspect) => {
+    if (!aspect || aspect >= 1) return 7.5
+    return Math.min(15, 7.5 / Math.max(aspect, 0.45))
+  }, [])
+
+  // Default fully zoomed out position: z = 7.5 (scaled on portrait)
   const initialCamPosRef = useRef(new THREE.Vector3(0, 0.3, 7.5))
   const isAutoRotatingRef = useRef(isAutoRotating)
   isAutoRotatingRef.current = isAutoRotating
@@ -66,21 +88,50 @@ const FootballCanvas = forwardRef(function FootballCanvas(
   const [loading, setLoading] = useState(true)
   const [loadProgress, setLoadProgress] = useState(0)
   const [error, setError] = useState(null)
+  const [hoveredPanelInfo, setHoveredPanelInfo] = useState(null)
+
+  const pulsePanelMesh = useCallback((panelId) => {
+    const mesh = panelsMapRef.current.get(panelId)
+    if (!mesh) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    gsap.fromTo(
+      mesh.scale,
+      { x: 1.03, y: 1.03, z: 1.03 },
+      { x: 1, y: 1, z: 1, duration: 0.28, ease: 'power2.out' }
+    )
+  }, [])
 
   // Expose imperative methods to parent via ref
   useImperativeHandle(ref, () => ({
     zoomIn: () => {
       if (!cameraRef.current || !controlsRef.current) return
       const target = controlsRef.current.target
-      cameraRef.current.position.lerp(target, 0.15)
-      controlsRef.current.update()
+      const dir = new THREE.Vector3().subVectors(cameraRef.current.position, target)
+      const nextDist = Math.max(3.2, dir.length() * 0.84)
+      const nextPos = dir.normalize().multiplyScalar(nextDist).add(target)
+      gsap.to(cameraRef.current.position, {
+        x: nextPos.x,
+        y: nextPos.y,
+        z: nextPos.z,
+        duration: 0.4,
+        ease: 'power2.out',
+        onUpdate: () => controlsRef.current?.update()
+      })
     },
     zoomOut: () => {
       if (!cameraRef.current || !controlsRef.current) return
       const target = controlsRef.current.target
-      const dir = new THREE.Vector3().subVectors(cameraRef.current.position, target).normalize()
-      cameraRef.current.position.addScaledVector(dir, 0.4)
-      controlsRef.current.update()
+      const dir = new THREE.Vector3().subVectors(cameraRef.current.position, target)
+      const nextDist = Math.min(18, dir.length() * 1.2)
+      const nextPos = dir.normalize().multiplyScalar(nextDist).add(target)
+      gsap.to(cameraRef.current.position, {
+        x: nextPos.x,
+        y: nextPos.y,
+        z: nextPos.z,
+        duration: 0.4,
+        ease: 'power2.out',
+        onUpdate: () => controlsRef.current?.update()
+      })
     },
     rotateLeft: () => {
       if (!controlsRef.current) return
@@ -120,9 +171,57 @@ const FootballCanvas = forwardRef(function FootballCanvas(
     },
     resetCamera: () => {
       if (!cameraRef.current || !controlsRef.current) return
-      cameraRef.current.position.copy(initialCamPosRef.current)
+      gsap.to(cameraRef.current.position, {
+        x: initialCamPosRef.current.x,
+        y: initialCamPosRef.current.y,
+        z: initialCamPosRef.current.z,
+        duration: 0.75,
+        ease: 'power3.inOut',
+        onUpdate: () => controlsRef.current?.update()
+      })
       controlsRef.current.target.set(0, 0, 0)
-      controlsRef.current.update()
+    },
+    setPreset: (preset) => {
+      if (!cameraRef.current || !controlsRef.current) return
+      const dist = getFitDistance(cameraRef.current.aspect)
+      const presets = {
+        front: { x: 0, y: 0.3, z: dist },
+        back: { x: 0, y: 0.3, z: -dist },
+        top: { x: 0, y: dist, z: 0.6 },
+        side: { x: dist, y: 0.25, z: 0.2 }
+      }
+      const targetPos = presets[preset]
+      if (!targetPos) return
+      if (preset !== 'front') {
+        controlsRef.current.autoRotate = false
+      }
+      gsap.to(cameraRef.current.position, {
+        x: targetPos.x,
+        y: targetPos.y,
+        z: targetPos.z,
+        duration: 0.75,
+        ease: 'power3.inOut',
+        onUpdate: () => controlsRef.current?.update()
+      })
+    },
+    focusPanel: (panelId) => {
+      const mesh = panelsMapRef.current.get(panelId)
+      if (!mesh || !cameraRef.current || !controlsRef.current) return
+      controlsRef.current.autoRotate = false
+      const box = new THREE.Box3().setFromObject(mesh)
+      const center = new THREE.Vector3()
+      box.getCenter(center)
+      if (center.lengthSq() < 0.001) return
+      const currentDist = cameraRef.current.position.length() || 6.5
+      const next = center.clone().normalize().multiplyScalar(Math.min(Math.max(currentDist, 4.8), 6.8))
+      gsap.to(cameraRef.current.position, {
+        x: next.x,
+        y: next.y,
+        z: next.z,
+        duration: 0.75,
+        ease: 'power3.inOut',
+        onUpdate: () => controlsRef.current?.update()
+      })
     },
     captureScreenshot: () => {
       if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return null
@@ -131,12 +230,13 @@ const FootballCanvas = forwardRef(function FootballCanvas(
     }
   }))
 
-  // Apply colors & textures to all 32 panel meshes
+  // Apply colors, material finish & textures to all 32 panel meshes
   const applyPanelMaterials = useCallback(() => {
     const panelsMap = panelsMapRef.current
     if (panelsMap.size === 0) return
 
     const tex = activeTextureRef.current
+    const finish = MATERIAL_FINISH_PROPS[materialFinish] || MATERIAL_FINISH_PROPS.leather
 
     panelsMap.forEach((mesh, panelId) => {
       const mat = mesh.material
@@ -150,16 +250,17 @@ const FootballCanvas = forwardRef(function FootballCanvas(
           mat.color.set('#ffffff')
           mat.map = tex
         } else {
-          mat.color.set('#6366f1')
+          // Highlight selected panels with electric lime accent (#C6F36A)
+          mat.color.set('#c6f36a')
           mat.map = null
         }
-        mat.roughness = 0.28
-        mat.metalness = 0.05
+        mat.roughness = Math.max(0.12, finish.roughness - 0.05)
+        mat.metalness = finish.metalness
       } else {
         mat.map = null
         mat.color.set(isHex ? colorSettings.hexagonColor : (colorSettings.pentagonColor || colorSettings.circleColor))
-        mat.roughness = 0.35
-        mat.metalness = 0.05
+        mat.roughness = finish.roughness
+        mat.metalness = finish.metalness
       }
       mat.needsUpdate = true
     })
@@ -169,7 +270,7 @@ const FootballCanvas = forwardRef(function FootballCanvas(
       seamsMeshRef.current.material.color.set(colorSettings.seamsColor)
       seamsMeshRef.current.material.needsUpdate = true
     }
-  }, [selectedPanels, colorSettings])
+  }, [selectedPanels, colorSettings, materialFinish])
 
   // Update OrbitControls autoRotate prop
   useEffect(() => {
@@ -187,6 +288,9 @@ const FootballCanvas = forwardRef(function FootballCanvas(
     })
   }, [isWireframe])
 
+  const applyPanelMaterialsRef = useRef(applyPanelMaterials)
+  applyPanelMaterialsRef.current = applyPanelMaterials
+
   // Load / Update active Texture from uploadedImage
   useEffect(() => {
     if (!uploadedImage || !uploadedImage.url) {
@@ -194,7 +298,7 @@ const FootballCanvas = forwardRef(function FootballCanvas(
         activeTextureRef.current.dispose()
         activeTextureRef.current = null
       }
-      applyPanelMaterials()
+      applyPanelMaterialsRef.current()
       return
     }
 
@@ -212,14 +316,13 @@ const FootballCanvas = forwardRef(function FootballCanvas(
           activeTextureRef.current.dispose()
         }
         activeTextureRef.current = tex
-        applyPanelMaterials()
+        applyPanelMaterialsRef.current()
       },
       undefined,
       (err) => console.error('Error loading texture:', err)
     )
-  }, [uploadedImage, imageFit, applyPanelMaterials])
+  }, [uploadedImage, imageFit])
 
-  // Trigger material update whenever dependencies change
   useEffect(() => {
     applyPanelMaterials()
   }, [applyPanelMaterials])
@@ -236,9 +339,11 @@ const FootballCanvas = forwardRef(function FootballCanvas(
     const scene = new THREE.Scene()
     sceneRef.current = scene
 
-    // Camera - Initialized to fully zoomed out distance (z = 7.5)
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100)
-    camera.position.set(0, 0.3, 7.5)
+    // Camera - Scaled to fit full football on both landscape and portrait screens
+    const aspect = width / (height || 1)
+    const fitDist = getFitDistance(aspect)
+    const camera = new THREE.PerspectiveCamera(40, aspect, 0.1, 100)
+    camera.position.set(0, 0.3, fitDist)
     cameraRef.current = camera
     initialCamPosRef.current.copy(camera.position)
 
@@ -267,7 +372,7 @@ const FootballCanvas = forwardRef(function FootballCanvas(
     controls.autoRotate = isAutoRotatingRef.current
     controls.autoRotateSpeed = 1.4
     controls.minDistance = 3.2
-    controls.maxDistance = 7.8
+    controls.maxDistance = 18
     controls.enablePan = false
     controlsRef.current = controls
 
@@ -330,9 +435,7 @@ const FootballCanvas = forwardRef(function FootballCanvas(
           if (child.isMesh && child.name.startsWith('panel_')) {
             child.castShadow = true
             child.receiveShadow = true
-            // Normalize UV coordinates for clean, non-distorted texture mapping
             normalizePanelUVs(child.geometry)
-            // Ensure unique cloned material per panel
             child.material = child.material.clone()
             map.set(child.name, child)
           } else if (child.name === '__seams') {
@@ -348,7 +451,7 @@ const FootballCanvas = forwardRef(function FootballCanvas(
         setLoading(false)
 
         // Initial application of colors and textures
-        applyPanelMaterials()
+        applyPanelMaterialsRef.current()
       },
       (xhr) => {
         if (xhr.total > 0) {
@@ -361,6 +464,62 @@ const FootballCanvas = forwardRef(function FootballCanvas(
         setLoading(false)
       }
     )
+
+    // Interactive 3D Raycasting for clicking/hovering panels
+    const raycaster = new THREE.Raycaster()
+    const pointer = new THREE.Vector2()
+    let downPos = null
+
+    const getHitPanel = (clientX, clientY) => {
+      if (panelsMapRef.current.size === 0) return null
+      const rect = renderer.domElement.getBoundingClientRect()
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointer, camera)
+      const meshes = Array.from(panelsMapRef.current.values())
+      const intersects = raycaster.intersectObjects(meshes, false)
+      return intersects.length > 0 ? intersects[0].object : null
+    }
+
+    const handlePointerMove = (e) => {
+      const hit = getHitPanel(e.clientX, e.clientY)
+      if (hit) {
+        renderer.domElement.style.cursor = 'pointer'
+        const meta = panelsDataRef.current.find((p) => p.id === hit.name)
+        setHoveredPanelInfo(meta || { id: hit.name, label: hit.name, title: hit.name })
+      } else {
+        renderer.domElement.style.cursor = 'grab'
+        setHoveredPanelInfo(null)
+      }
+    }
+
+    const handlePointerDown = (e) => {
+      downPos = { x: e.clientX, y: e.clientY }
+    }
+
+    const handlePointerUp = (e) => {
+      if (!downPos) return
+      const dx = e.clientX - downPos.x
+      const dy = e.clientY - downPos.y
+      downPos = null
+      if (Math.hypot(dx, dy) < 5) {
+        const hit = getHitPanel(e.clientX, e.clientY)
+        if (hit) {
+          pulsePanelMesh(hit.name)
+          togglePanelRef.current(hit.name)
+        }
+      }
+    }
+
+    const handlePointerLeave = () => {
+      renderer.domElement.style.cursor = 'grab'
+      setHoveredPanelInfo(null)
+    }
+
+    renderer.domElement.addEventListener('pointermove', handlePointerMove)
+    renderer.domElement.addEventListener('pointerdown', handlePointerDown)
+    renderer.domElement.addEventListener('pointerup', handlePointerUp)
+    renderer.domElement.addEventListener('pointerleave', handlePointerLeave)
 
     // Animation Loop
     let animId
@@ -376,9 +535,12 @@ const FootballCanvas = forwardRef(function FootballCanvas(
       if (!container || !renderer || !camera) return
       const w = container.clientWidth
       const h = container.clientHeight
-      camera.aspect = w / h
+      if (w === 0 || h === 0) return
+      const nextAspect = w / h
+      camera.aspect = nextAspect
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
+      initialCamPosRef.current.set(0, 0.3, getFitDistance(nextAspect))
     }
     const ro = new ResizeObserver(handleResize)
     ro.observe(container)
@@ -387,42 +549,58 @@ const FootballCanvas = forwardRef(function FootballCanvas(
     return () => {
       ro.disconnect()
       cancelAnimationFrame(animId)
+      renderer.domElement.removeEventListener('pointermove', handlePointerMove)
+      renderer.domElement.removeEventListener('pointerdown', handlePointerDown)
+      renderer.domElement.removeEventListener('pointerup', handlePointerUp)
+      renderer.domElement.removeEventListener('pointerleave', handlePointerLeave)
       controls.dispose()
       renderer.dispose()
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement)
       }
     }
-  }, [modelUrl, applyPanelMaterials])
+  }, [modelUrl, pulsePanelMesh, getFitDistance])
 
   return (
-    <div className="relative h-full w-full select-none overflow-hidden rounded-lg bg-radial from-zinc-900 to-zinc-950">
+    <div className="relative h-full w-full select-none overflow-hidden bg-transparent">
       {/* 3D Canvas */}
       <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
       {/* Loading Overlay */}
       {loading && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950/90 backdrop-blur-xs text-white">
-          <Loader2 className="h-8 w-8 animate-spin text-zinc-400 mb-2" />
-          <p className="text-xs font-semibold text-zinc-200">Loading 3D Match Ball...</p>
-          <p className="text-[11px] text-zinc-500">Preparing 32 meshes ({loadProgress}%)</p>
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#F5F5F2]/90 backdrop-blur-xs text-[#171717]">
+          <Loader2 className="h-7 w-7 animate-spin text-[#171717] mb-2" />
+          <p className="text-xs font-semibold">Loading 3D Match Ball</p>
+          <p className="text-[11px] font-mono text-neutral-500 mt-0.5 tabular-nums">{loadProgress}%</p>
         </div>
       )}
 
       {/* Error Overlay */}
       {error && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-red-950/90 p-4 text-center">
-          <AlertTriangle className="h-8 w-8 text-red-400 mb-2" />
-          <h3 className="text-xs font-bold text-red-200">Failed to Load Model</h3>
-          <p className="mt-1 max-w-xs text-[11px] text-red-300">{error}</p>
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-red-50/95 p-4 text-center">
+          <AlertTriangle className="h-8 w-8 text-red-500 mb-2" />
+          <h3 className="text-xs font-bold text-red-900">Failed to Load Model</h3>
+          <p className="mt-1 max-w-xs text-[11px] text-red-700">{error}</p>
         </div>
       )}
 
-      {/* Camera interaction hint */}
-      <div className="pointer-events-none absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-10 flex items-center gap-1.5 rounded-md bg-zinc-950/80 px-2 py-1 text-[10px] sm:text-[11px] font-medium text-zinc-400 backdrop-blur-xs border border-zinc-800">
-        <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-        <span>360° Drag • Pinch / Scroll Zoom</span>
-      </div>
+      {/* Camera interaction & Hover Panel ID HUD */}
+      {showHint && (
+        <div className="pointer-events-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 flex flex-col gap-1.5 max-w-[62%] sm:max-w-none">
+          <div className="flex items-center gap-1.5 sm:gap-2 rounded-xl bg-white/85 px-2.5 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-[11px] font-medium text-neutral-600 backdrop-blur-md border border-black/8 shadow-2xs">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#C6F36A] ring-1 ring-[#171717]/30 shrink-0" />
+            <span className="sm:hidden truncate">Orbit · Tap panel</span>
+            <span className="hidden sm:inline">Drag to orbit · Click panel to select</span>
+          </div>
+
+          {hoveredPanelInfo && (
+            <div className="inline-flex items-center gap-2 self-start rounded-xl bg-[#171717] px-2.5 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-[11px] text-white shadow-sm">
+              <span className="font-mono font-bold text-[#C6F36A]">{hoveredPanelInfo.label}</span>
+              <span className="text-neutral-200 truncate">{hoveredPanelInfo.title}</span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 })

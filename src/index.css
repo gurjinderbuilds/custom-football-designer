@@ -1,19 +1,48 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --breakpoint-xs: 26rem;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --studio-bg: #F5F5F2;
+  --studio-surface: #FFFFFF;
+  --studio-ink: #171717;
+  --studio-muted: #737373;
+  --studio-border: rgba(23, 23, 23, 0.09);
+  --studio-accent: #C6F36A;
 }
 
 body {
   margin: 0;
   font-family: var(--font-sans);
-  letter-spacing: -0.012em;
+  letter-spacing: -0.014em;
+  background-color: var(--studio-bg);
+  color: var(--studio-ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Tabular numbers for clean numeric alignments */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.studio-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(23, 23, 23, 0.14);
+  border-radius: 9999px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(23, 23, 23, 0.25);
 }

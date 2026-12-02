@@ -11,7 +11,6 @@ import {
   DialogClose
 } from '../ui/dialog'
 import { Button } from '../ui/button'
-import { Badge } from '../ui/badge'
 
 export default function Render3DModal({ isOpen, onClose }) {
   const canvasRef = useRef(null)
@@ -25,7 +24,7 @@ export default function Render3DModal({ isOpen, onClose }) {
     if (!dataUrl) return
 
     const link = document.createElement('a')
-    link.download = `custom-football-${Date.now()}.png`
+    link.download = `match-ball-${Date.now()}.png`
     link.href = dataUrl
     document.body.appendChild(link)
     link.click()
@@ -39,46 +38,40 @@ export default function Render3DModal({ isOpen, onClose }) {
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         hideClose={true}
-        className="max-w-6xl w-[96vw] h-[92dvh] p-0 gap-0 border-zinc-800 bg-zinc-950 overflow-hidden flex flex-col rounded-xl sm:rounded-2xl"
+        className="select-none max-w-6xl w-[96vw] h-[92dvh] p-0 gap-0 border-black/15 bg-[#EAEAE5] overflow-hidden flex flex-col rounded-2xl"
       >
-        {/* Header Bar */}
-        <DialogHeader className="px-3 sm:px-6 py-2.5 sm:py-3 border-b border-zinc-800 bg-zinc-900/70 backdrop-blur-md flex flex-row items-center justify-between space-y-0 shrink-0">
-          {/* Left Title Area */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 pr-2">
-            <span className="text-lg sm:text-xl shrink-0">⚽</span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <DialogTitle className="text-xs sm:text-sm font-semibold text-white truncate">
-                  3D Match Ball Studio
-                </DialogTitle>
-                <Badge variant="outline" className="border-zinc-700 bg-zinc-800/60 text-zinc-300 text-[10px] hidden xs:inline-flex">
-                  32 Meshes
-                </Badge>
-              </div>
-              <DialogDescription className="text-xs text-zinc-400 mt-0.5 hidden sm:block truncate">
-                Full-fidelity 360° interactive preview with studio lighting and physics normal map.
-              </DialogDescription>
+        <DialogHeader className="px-4 sm:px-6 py-3 border-b border-black/8 bg-white flex flex-row items-center justify-between space-y-0 shrink-0">
+          <div className="min-w-0 pr-2">
+            <div className="flex items-center gap-2">
+              <DialogTitle className="text-xs sm:text-sm font-bold text-[#171717] truncate">
+                Match Ball Studio — Fullscreen
+              </DialogTitle>
+              <span className="hidden xs:inline-flex rounded-lg bg-[#F5F5F2] border border-black/8 px-2 py-0.5 font-mono text-[10px] text-[#171717]">
+                32 meshes
+              </span>
             </div>
+            <DialogDescription className="text-xs text-neutral-500 mt-0.5 hidden sm:block truncate">
+              360° interactive preview with live material and texture sync.
+            </DialogDescription>
           </div>
 
-          {/* Right Action Cluster: Save Button + Close Button perfectly aligned */}
           <div className="flex items-center gap-2 shrink-0">
             <Button
               type="button"
               variant="default"
               size="sm"
               onClick={handleDownloadSnapshot}
-              className="h-8 px-2.5 sm:px-3 text-xs gap-1.5 bg-white text-zinc-900 hover:bg-zinc-100 cursor-pointer active:scale-95 shadow-2xs font-semibold"
+              className="h-8 px-3.5 text-xs gap-1.5 rounded-xl bg-[#C6F36A] text-[#171717] hover:brightness-95 cursor-pointer active:scale-95 font-semibold"
             >
               {downloadSuccess ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5" />
                   <span className="text-[11px]">Saved</span>
                 </>
               ) : (
                 <>
                   <Download className="h-3.5 w-3.5" />
-                  <span className="text-[11px]">Save</span>
+                  <span className="text-[11px]">Save PNG</span>
                 </>
               )}
             </Button>
@@ -88,8 +81,8 @@ export default function Render3DModal({ isOpen, onClose }) {
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer active:scale-95"
-                title="Close 3D View"
+                className="h-8 w-8 rounded-xl text-neutral-500 hover:text-[#171717] hover:bg-[#F5F5F2] transition-colors cursor-pointer active:scale-95"
+                title="Close Fullscreen View"
               >
                 <X className="h-4 w-4" />
                 <span className="sr-only">Close</span>
@@ -98,8 +91,7 @@ export default function Render3DModal({ isOpen, onClose }) {
           </div>
         </DialogHeader>
 
-        {/* 3D Canvas Body */}
-        <div className="relative flex-1 w-full bg-radial from-zinc-900 to-zinc-950 overflow-hidden">
+        <div className="relative flex-1 w-full bg-[#EAEAE5] overflow-hidden">
           <FootballCanvas
             ref={canvasRef}
             isAutoRotating={isAutoRotating}
@@ -107,16 +99,15 @@ export default function Render3DModal({ isOpen, onClose }) {
             modelUrl="/models/circle-soccer-concave.glb"
           />
 
-          {/* Floating Controls */}
           <FootballControls
             isAutoRotating={isAutoRotating}
             onToggleAutoRotate={() => setIsAutoRotating((prev) => !prev)}
             onZoomIn={() => canvasRef.current?.zoomIn()}
             onZoomOut={() => canvasRef.current?.zoomOut()}
-            onRotateLeft={() => canvasRef.current?.rotateLeft()}
-            onRotateRight={() => canvasRef.current?.rotateRight()}
-            onRotateUp={() => canvasRef.current?.rotateUp()}
-            onRotateDown={() => canvasRef.current?.rotateDown()}
+            onSetPreset={(preset) => {
+              if (preset !== 'front') setIsAutoRotating(false)
+              canvasRef.current?.setPreset(preset)
+            }}
             onResetCamera={() => {
               canvasRef.current?.resetCamera()
               setIsAutoRotating(true)
